@@ -8,8 +8,6 @@ import (
 	"io"
 	"math/big"
 	"sync"
-
-	cryptoUtils "github.com/iden3/go-iden3-crypto/utils"
 )
 
 const (
@@ -60,13 +58,28 @@ type MerkleTree struct {
 	rootKey   *Hash
 	writable  bool
 	maxLevels int
+	curve     *Curve
 }
 
-// NewMerkleTree loads a new MerkleTree. If in the storage already exists one
-// will open that one, if not, will create a new one.
+// NewMerkleTree loads a new MerkleTree over the BN254 scalar field. If in the
+// storage already exists one will open that one, if not, will create a new
+// one.  For any other curve use Curve.NewMerkleTree.
 func NewMerkleTree(ctx context.Context, storage Storage,
 	maxLevels int) (*MerkleTree, error) {
-	mt := MerkleTree{db: storage, maxLevels: maxLevels, writable: true}
+	return BN254.NewMerkleTree(ctx, storage, maxLevels)
+}
+
+// NewMerkleTree loads a new MerkleTree whose nodes are hashed in this curve's
+// scalar field. If in the storage already exists one will open that one, if
+// not, will create a new one.
+func (c *Curve) NewMerkleTree(ctx context.Context, storage Storage,
+	maxLevels int) (*MerkleTree, error) {
+	mt := MerkleTree{
+		db:        storage,
+		maxLevels: maxLevels,
+		writable:  true,
+		curve:     c,
+	}
 
 	root, err := mt.db.GetRoot(ctx)
 	if err == ErrNotFound {
@@ -81,6 +94,11 @@ func NewMerkleTree(ctx context.Context, storage Storage,
 	}
 	mt.rootKey = root
 	return &mt, nil
+}
+
+// Curve returns the scalar field the tree hashes in.
+func (mt *MerkleTree) Curve() *Curve {
+	return mt.curve
 }
 
 // Root returns the MerkleRoot
@@ -106,6 +124,7 @@ func (mt *MerkleTree) Snapshot(
 		db:        mt.db,
 		maxLevels: mt.maxLevels,
 		rootKey:   rootKey,
+		curve:     mt.curve,
 		writable:  false}, nil
 }
 
@@ -117,11 +136,11 @@ func (mt *MerkleTree) Add(ctx context.Context, k, v *big.Int) error {
 		return ErrNotWritable
 	}
 
-	kHash, err := NewHashFromBigInt(k)
+	kHash, err := mt.curve.NewHashFromBigInt(k)
 	if err != nil {
 		return fmt.Errorf("can't create hash from Key: %w", err)
 	}
-	vHash, err := NewHashFromBigInt(v)
+	vHash, err := mt.curve.NewHashFromBigInt(v)
 	if err != nil {
 		return fmt.Errorf("can't create hash from Value: %w", err)
 	}
@@ -146,19 +165,19 @@ func (mt *MerkleTree) AddEntry(ctx context.Context, e *Entry) error {
 	if !mt.writable {
 		return ErrNotWritable
 	}
-	// verify that the ElemBytes are valid and fit inside the mimc7 field.
-	if !CheckEntryInField(*e) {
+	// verify that the ElemBytes are valid and fit inside the tree's field.
+	if !mt.curve.inFieldAll(ElemBytesToBigInts(e.Data[:])) {
 		return errors.New("Elements not inside the Finite Field over R")
 	}
 
 	mt.Lock()
 	defer mt.Unlock()
 
-	hIndex, err := e.HIndex()
+	hIndex, err := mt.curve.HashElems(ElemBytesToBigInts(e.Index())...)
 	if err != nil {
 		return err
 	}
-	hValue, err := e.HValue()
+	hValue, err := mt.curve.HashElems(ElemBytesToBigInts(e.Value())...)
 	if err != nil {
 		return err
 	}
@@ -183,11 +202,11 @@ func (mt *MerkleTree) AddAndGetCircomProof(ctx context.Context,
 	if err != nil && err != ErrKeyNotFound {
 		return nil, err
 	}
-	cp.OldKey, err = NewHashFromBigInt(gotK)
+	cp.OldKey, err = mt.curve.NewHashFromBigInt(gotK)
 	if err != nil {
 		return nil, err
 	}
-	cp.OldValue, err = NewHashFromBigInt(gotV)
+	cp.OldValue, err = mt.curve.NewHashFromBigInt(gotV)
 	if err != nil {
 		return nil, err
 	}
@@ -205,11 +224,11 @@ func (mt *MerkleTree) AddAndGetCircomProof(ctx context.Context,
 		return nil, err
 	}
 
-	cp.NewKey, err = NewHashFromBigInt(k)
+	cp.NewKey, err = mt.curve.NewHashFromBigInt(k)
 	if err != nil {
 		return nil, err
 	}
-	cp.NewValue, err = NewHashFromBigInt(v)
+	cp.NewValue, err = mt.curve.NewHashFromBigInt(v)
 	if err != nil {
 		return nil, err
 	}
@@ -241,11 +260,11 @@ func (mt *MerkleTree) pushLeaf(ctx context.Context, newLeaf *Node,
 		}
 		return mt.addNode(context.TODO(), newNodeMiddle)
 	}
-	oldLeafKey, err := oldLeaf.Key()
+	oldLeafKey, err := mt.curve.NodeKey(oldLeaf)
 	if err != nil {
 		return nil, err
 	}
-	newLeafKey, err := newLeaf.Key()
+	newLeafKey, err := mt.curve.NodeKey(newLeaf)
 	if err != nil {
 		return nil, err
 	}
@@ -321,9 +340,9 @@ func (mt *MerkleTree) addNode(ctx context.Context, n *Node) (*Hash, error) {
 		return nil, ErrNotWritable
 	}
 	if n.Type == NodeTypeEmpty {
-		return n.Key()
+		return mt.curve.NodeKey(n)
 	}
-	k, err := n.Key()
+	k, err := mt.curve.NodeKey(n)
 	if err != nil {
 		return nil, err
 	}
@@ -343,9 +362,9 @@ func (mt *MerkleTree) updateNode(ctx context.Context, n *Node) (*Hash, error) {
 		return nil, ErrNotWritable
 	}
 	if n.Type == NodeTypeEmpty {
-		return n.Key()
+		return mt.curve.NodeKey(n)
 	}
-	k, err := n.Key()
+	k, err := mt.curve.NodeKey(n)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +376,7 @@ func (mt *MerkleTree) updateNode(ctx context.Context, n *Node) (*Hash, error) {
 // Get returns the value of the leaf for the given key
 func (mt *MerkleTree) Get(ctx context.Context,
 	k *big.Int) (*big.Int, *big.Int, []*Hash, error) {
-	kHash, err := NewHashFromBigInt(k)
+	kHash, err := mt.curve.NewHashFromBigInt(k)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("can't create hash from Key: %w", err)
 	}
@@ -405,21 +424,21 @@ func (mt *MerkleTree) Update(ctx context.Context,
 	}
 
 	// verify that k & v are valid and fit inside the Finite Field.
-	if !cryptoUtils.CheckBigIntInField(k) {
+	if !mt.curve.inField(k) {
 		return nil, errors.New("Key not inside the Finite Field")
 	}
-	if !cryptoUtils.CheckBigIntInField(v) {
+	if !mt.curve.inField(v) {
 		return nil, errors.New("Key not inside the Finite Field")
 	}
 
 	mt.Lock()
 	defer mt.Unlock()
 
-	kHash, err := NewHashFromBigInt(k)
+	kHash, err := mt.curve.NewHashFromBigInt(k)
 	if err != nil {
 		return nil, err
 	}
-	vHash, err := NewHashFromBigInt(v)
+	vHash, err := mt.curve.NewHashFromBigInt(v)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +520,7 @@ func (mt *MerkleTree) Delete(ctx context.Context, k *big.Int) error {
 	mt.Lock()
 	defer mt.Unlock()
 
-	kHash, err := NewHashFromBigInt(k)
+	kHash, err := mt.curve.NewHashFromBigInt(k)
 	if err != nil {
 		return err
 	}
@@ -633,7 +652,7 @@ func (mt *MerkleTree) rmAndUpload(ctx context.Context, path []bool, kHash *Hash,
 func (mt *MerkleTree) recalculatePathUntilRoot(path []bool, node *Node,
 	siblings []*Hash) (*Hash, error) {
 	for i := len(siblings) - 1; i >= 0; i-- {
-		nodeKey, err := node.Key()
+		nodeKey, err := mt.curve.NodeKey(node)
 		if err != nil {
 			return nil, err
 		}
@@ -649,7 +668,7 @@ func (mt *MerkleTree) recalculatePathUntilRoot(path []bool, node *Node,
 	}
 
 	// return last node added, which is the root
-	nodeKey, err := node.Key()
+	nodeKey, err := mt.curve.NodeKey(node)
 	return nodeKey, err
 }
 
@@ -775,11 +794,11 @@ func (mt *MerkleTree) GenerateSCVerifierProof(ctx context.Context, k *big.Int,
 		cp.OldKey = &HashZero
 		cp.OldValue = &HashZero
 	}
-	cp.Key, err = NewHashFromBigInt(k)
+	cp.Key, err = mt.curve.NewHashFromBigInt(k)
 	if err != nil {
 		return nil, err
 	}
-	cp.Value, err = NewHashFromBigInt(v)
+	cp.Value, err = mt.curve.NewHashFromBigInt(v)
 	if err != nil {
 		return nil, err
 	}
@@ -800,7 +819,7 @@ func (mt *MerkleTree) GenerateProof(ctx context.Context, k *big.Int,
 	p := &Proof{}
 	var siblingKey *Hash
 
-	kHash, err := NewHashFromBigInt(k)
+	kHash, err := mt.curve.NewHashFromBigInt(k)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -894,7 +913,7 @@ node [fontname=Monospace,fontsize=10,shape=box]
 	cnt := 0
 	var errIn error
 	err := mt.Walk(ctx, rootKey, func(n *Node) {
-		k, err := n.Key()
+		k, err := mt.curve.NodeKey(n)
 		if err != nil {
 			errIn = err
 		}

@@ -3,23 +3,20 @@ package merkletree
 import (
 	"encoding/binary"
 	"math/big"
-
-	"github.com/iden3/go-iden3-crypto/poseidon"
 )
 
-// HashElems performs a poseidon hash over the array of ElemBytes, currently we
-// are using 2 elements.  Uses poseidon.Hash to be compatible with the circom
-// circuits implementations.
+// HashElems performs a poseidon hash over the array of ElemBytes in the BN254
+// scalar field, currently we are using 2 elements.  Uses poseidon.Hash to be
+// compatible with the circom circuits implementations.  For any other curve
+// use Curve.HashElems.
 func HashElems(elems ...*big.Int) (*Hash, error) {
-	poseidonHash, err := poseidon.Hash(elems)
-	if err != nil {
-		return nil, err
-	}
-	return NewHashFromBigInt(poseidonHash)
+	return BN254.HashElems(elems...)
 }
 
-// HashElemsKey performs a poseidon hash over the array of ElemBytes, currently
-// we are using 2 elements.
+// HashElemsKey performs a poseidon hash over the array of ElemBytes in the
+// BN254 scalar field, currently we are using 2 elements.  It is HashElems of
+// the elements followed by the key, so Curve.HashElems covers it for any
+// other curve.
 func HashElemsKey(key *big.Int, elems ...*big.Int) (*Hash, error) {
 	if key == nil {
 		key = new(big.Int).SetInt64(0)
@@ -27,11 +24,7 @@ func HashElemsKey(key *big.Int, elems ...*big.Int) (*Hash, error) {
 	bi := make([]*big.Int, 3)
 	copy(bi[:], elems)
 	bi[2] = key
-	poseidonHash, err := poseidon.Hash(bi)
-	if err != nil {
-		return nil, err
-	}
-	return NewHashFromBigInt(poseidonHash)
+	return BN254.HashElems(bi...)
 }
 
 // SetBitBigEndian sets the bit n in the bitmap to 1, in Big Endian.

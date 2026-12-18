@@ -45,6 +45,33 @@ func TestMT(t *testing.T) {
 }
 ```
 
+## Curves
+
+The package-level functions above hash in the BN254 scalar field, which is
+what they have always done. A tree can instead hash in another field by
+starting from a `Curve`:
+
+```go
+import (
+	bls12381 "github.com/iden3/go-merkletree-sql/bls12381/v2"
+	"github.com/iden3/go-merkletree-sql/v2"
+)
+
+mt, err := bls12381.Curve.NewMerkleTree(ctx, treeStorage, mtDepth)
+err = mt.Add(ctx, big.NewInt(1), big.NewInt(2))
+valid := bls12381.Curve.VerifyProof(mt.Root(), proof, big.NewInt(1), big.NewInt(2))
+```
+
+`merkletree.NewMerkleTree(...)` is `merkletree.BN254.NewMerkleTree(...)`, and
+every package-level hashing or field-checking function is the BN254 binding
+of the matching `Curve` method. Nothing about the curve is global, so trees
+over different curves work side by side in one process; pick one by name with
+a `switch` over `merkletree.BN254` and `bls12381.Curve`.
+
+The BLS12-381 binding is a separate module because it pulls in a Poseidon
+constant table that is parsed at program start. A program that stays on BN254
+never links it.
+
 ## Contributing
 
 Unless you explicitly state otherwise, any contribution intentionally submitted

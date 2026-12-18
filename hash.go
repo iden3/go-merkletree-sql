@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-
-	cryptoUtils "github.com/iden3/go-iden3-crypto/utils"
 )
 
 var (
@@ -75,21 +73,16 @@ func NewBigIntFromHashBytes(b []byte) (*big.Int, error) {
 		return nil, fmt.Errorf("Expected 32 bytes, found %d bytes", len(b))
 	}
 	bi := new(big.Int).SetBytes(b[:ElemBytesLen])
-	if !cryptoUtils.CheckBigIntInField(bi) {
-		return nil, fmt.Errorf("NewBigIntFromHashBytes: Value not inside the Finite Field")
+	if !BN254.inField(bi) {
+		return nil, BN254.errNotInField("NewBigIntFromHashBytes")
 	}
 	return bi, nil
 }
 
-// NewHashFromBigInt returns a *Hash representation of the given *big.Int
+// NewHashFromBigInt returns a *Hash representation of the given *big.Int in
+// the BN254 scalar field. For any other curve use Curve.NewHashFromBigInt.
 func NewHashFromBigInt(b *big.Int) (*Hash, error) {
-	if !cryptoUtils.CheckBigIntInField(b) {
-		return nil, errors.New(
-			"NewHashFromBigInt: Value not inside the Finite Field")
-	}
-	r := &Hash{}
-	copy(r[:], SwapEndianness(b.Bytes()))
-	return r, nil
+	return BN254.NewHashFromBigInt(b)
 }
 
 // NewHashFromHex returns a *Hash representation of the given hex string
@@ -107,11 +100,9 @@ func NewHashFromHex(h string) (*Hash, error) {
 	return &hash, nil
 }
 
-// NewHashFromString returns a *Hash representation of the given decimal string
+// NewHashFromString returns a *Hash representation of the given decimal
+// string in the BN254 scalar field.  For any other curve use
+// Curve.NewHashFromString.
 func NewHashFromString(s string) (*Hash, error) {
-	bi, ok := new(big.Int).SetString(s, 10)
-	if !ok {
-		return nil, fmt.Errorf("Can not parse string to Hash")
-	}
-	return NewHashFromBigInt(bi)
+	return BN254.NewHashFromString(s)
 }

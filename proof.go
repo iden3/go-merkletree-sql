@@ -169,9 +169,24 @@ func SiblingsFromProof(proof *Proof) []*Hash {
 	return siblings
 }
 
-// VerifyProof verifies the Merkle Proof for the entry and root.
+// VerifyProof verifies the Merkle Proof for the entry and root in the BN254
+// scalar field.  For any other curve use Curve.VerifyProof.
 func VerifyProof(rootKey *Hash, proof *Proof, k, v *big.Int) bool {
-	rootFromProof, err := RootFromProof(proof, k, v)
+	return BN254.VerifyProof(rootKey, proof, k, v)
+}
+
+// RootFromProof calculates the root that would correspond to a tree whose
+// siblings are the ones in the proof with the leaf hashing to hIndex and
+// hValue, in the BN254 scalar field.  For any other curve use
+// Curve.RootFromProof.
+func RootFromProof(proof *Proof, k, v *big.Int) (*Hash, error) {
+	return BN254.RootFromProof(proof, k, v)
+}
+
+// VerifyProof verifies the Merkle Proof for the entry and root in this
+// curve's scalar field.
+func (c *Curve) VerifyProof(rootKey *Hash, proof *Proof, k, v *big.Int) bool {
+	rootFromProof, err := c.RootFromProof(proof, k, v)
 	if err != nil {
 		return false
 	}
@@ -180,20 +195,20 @@ func VerifyProof(rootKey *Hash, proof *Proof, k, v *big.Int) bool {
 
 // RootFromProof calculates the root that would correspond to a tree whose
 // siblings are the ones in the proof with the leaf hashing to hIndex and
-// hValue.
-func RootFromProof(proof *Proof, k, v *big.Int) (*Hash, error) {
-	kHash, err := NewHashFromBigInt(k)
+// hValue, hashing in this curve's scalar field.
+func (c *Curve) RootFromProof(proof *Proof, k, v *big.Int) (*Hash, error) {
+	kHash, err := c.NewHashFromBigInt(k)
 	if err != nil {
 		return nil, fmt.Errorf("can't create hash from Key: %w", err)
 	}
-	vHash, err := NewHashFromBigInt(v)
+	vHash, err := c.NewHashFromBigInt(v)
 	if err != nil {
 		return nil, fmt.Errorf("can't create hash from Value: %w", err)
 	}
 	sibIdx := len(proof.siblings) - 1
 	var midKey *Hash
 	if proof.Existence {
-		midKey, err = LeafKey(kHash, vHash)
+		midKey, err = c.LeafKey(kHash, vHash)
 		if err != nil {
 			return nil, err
 		}
@@ -205,7 +220,7 @@ func RootFromProof(proof *Proof, k, v *big.Int) (*Hash, error) {
 				return nil,
 					fmt.Errorf("Non-existence proof being checked against hIndex equal to nodeAux")
 			}
-			midKey, err = LeafKey(proof.NodeAux.Key, proof.NodeAux.Value)
+			midKey, err = c.LeafKey(proof.NodeAux.Key, proof.NodeAux.Value)
 			if err != nil {
 				return nil, err
 			}
@@ -221,12 +236,12 @@ func RootFromProof(proof *Proof, k, v *big.Int) (*Hash, error) {
 			siblingKey = &HashZero
 		}
 		if path[lvl] {
-			midKey, err = NewNodeMiddle(siblingKey, midKey).Key()
+			midKey, err = c.NodeKey(NewNodeMiddle(siblingKey, midKey))
 			if err != nil {
 				return nil, err
 			}
 		} else {
-			midKey, err = NewNodeMiddle(midKey, siblingKey).Key()
+			midKey, err = c.NodeKey(NewNodeMiddle(midKey, siblingKey))
 			if err != nil {
 				return nil, err
 			}

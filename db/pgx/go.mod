@@ -1,6 +1,6 @@
 module github.com/iden3/go-merkletree-sql/db/pgx/v2
 
-go 1.18
+go 1.20
 
 require (
 	github.com/iden3/go-merkletree-sql/v2 v2.0.4
