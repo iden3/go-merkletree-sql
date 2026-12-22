@@ -1,9 +1,6 @@
 package merkletree
 
-import (
-	"fmt"
-	"math/big"
-)
+import "fmt"
 
 // NodeType defines the type of node in the MT.
 type NodeType byte
@@ -34,7 +31,16 @@ type Node struct {
 	// Entry is the data stored in a leaf node.
 	Entry [2]*Hash
 	// key is a cache used to avoid recalculating key
-	key *Hash
+	key *nodeKey
+}
+
+// nodeKey is a cached node key together with the curve that produced it. The
+// two are stored behind one pointer so a reader can never see a key paired
+// with the wrong curve, and a node carried between trees over different
+// curves is rehashed instead of answering with the other curve's key.
+type nodeKey struct {
+	curve *Curve
+	key   *Hash
 }
 
 // NewNodeLeaf creates a new leaf node.
@@ -82,38 +88,45 @@ func NewNodeFromBytes(b []byte) (*Node, error) {
 	return &n, nil
 }
 
-// LeafKey computes the key of a leaf node given the hIndex and hValue of the
-// entry of the leaf.
+// LeafKey computes the key of a leaf node in the BN254 scalar field, given
+// the hIndex and hValue of the entry of the leaf.  For any other curve use
+// Curve.LeafKey.
 func LeafKey(k, v *Hash) (*Hash, error) {
-	return HashElemsKey(big.NewInt(1), k.BigInt(), v.BigInt())
+	return BN254.LeafKey(k, v)
 }
 
-// Key computes the key of the node by hashing the content in a specific way
-// for each type of node.  This key is used as the hash of the merkle tree for
-// each node.
+// Key computes the key of the node in the BN254 scalar field.  For any other
+// curve use Curve.NodeKey.
 func (n *Node) Key() (*Hash, error) {
-	if n.key == nil { // Cache the key to avoid repeated hash computations.
-		// NOTE: We are not using the type to calculate the hash!
-		switch n.Type {
-		case NodeTypeMiddle: // H(ChildL || ChildR)
-			var err error
-			n.key, err = HashElems(n.ChildL.BigInt(), n.ChildR.BigInt())
-			if err != nil {
-				return nil, err
-			}
-		case NodeTypeLeaf:
-			var err error
-			n.key, err = LeafKey(n.Entry[0], n.Entry[1])
-			if err != nil {
-				return nil, err
-			}
-		case NodeTypeEmpty: // Zero
-			n.key = &HashZero
-		default:
-			n.key = &HashZero
-		}
+	return BN254.NodeKey(n)
+}
+
+// NodeKey computes the key of the node by hashing the content in a specific
+// way for each type of node.  This key is used as the hash of the merkle tree
+// for each node, and it is the only place the tree derives one.
+func (c *Curve) NodeKey(n *Node) (*Hash, error) {
+	// Serve the cache only for the curve that filled it.
+	if cached := n.key; cached != nil && cached.curve == c {
+		return cached.key, nil
 	}
-	return n.key, nil
+	var (
+		key *Hash
+		err error
+	)
+	// NOTE: We are not using the type to calculate the hash!
+	switch n.Type {
+	case NodeTypeMiddle: // H(ChildL || ChildR)
+		key, err = c.HashElems(n.ChildL.BigInt(), n.ChildR.BigInt())
+	case NodeTypeLeaf:
+		key, err = c.LeafKey(n.Entry[0], n.Entry[1])
+	default: // NodeTypeEmpty, and anything invalid, hash to zero.
+		key = &HashZero
+	}
+	if err != nil {
+		return nil, err
+	}
+	n.key = &nodeKey{curve: c, key: key} // Avoid repeated hash computations.
+	return key, nil
 }
 
 // Value returns the value of the node.  This is the content that is stored in

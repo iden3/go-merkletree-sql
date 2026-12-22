@@ -1,10 +1,6 @@
 package merkletree
 
-import (
-	"encoding/hex"
-
-	cryptoUtils "github.com/iden3/go-iden3-crypto/utils"
-)
+import "encoding/hex"
 
 // Entry is the generic type that is stored in the MT.  The entry should not be
 // modified after creating because the cached hIndex and hValue won't be
@@ -29,8 +25,8 @@ func (e *Entry) Value() []ElemBytes {
 	return e.Data[IndexLen:]
 }
 
-// HIndex calculates the hash of the Index of the Entry, used to find the path
-// from the root to the leaf in the MT.
+// HIndex calculates the hash of the Index of the Entry in the BN254 scalar
+// field, used to find the path from the root to the leaf in the MT.
 func (e *Entry) HIndex() (*Hash, error) {
 	var err error
 	if e.hIndex == nil { // Cache the hIndex.
@@ -43,7 +39,8 @@ func (e *Entry) HIndex() (*Hash, error) {
 	return e.hIndex, err
 }
 
-// HValue calculates the hash of the Value of the Entry
+// HValue calculates the hash of the Value of the Entry in the BN254 scalar
+// field.
 func (e *Entry) HValue() (*Hash, error) {
 	var err error
 	if e.hValue == nil { // Cache the hValue.
@@ -92,8 +89,8 @@ func (e *Entry) Clone() *Entry {
 	return &Entry{Data: *data}
 }
 
+// CheckEntryInField reports whether every element of the Entry is inside the
+// BN254 scalar field.  MerkleTree.AddEntry checks the field of its own curve.
 func CheckEntryInField(e Entry) bool {
-	bigints := ElemBytesToBigInts(e.Data[:])
-	ok := cryptoUtils.CheckBigIntArrayInField(bigints)
-	return ok
+	return BN254.inFieldAll(ElemBytesToBigInts(e.Data[:]))
 }
