@@ -154,6 +154,60 @@ func (p *Proof) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// ProofFromJSON parses the JSON form of a proof, as written by
+// Proof.MarshalJSON, with every hash checked against this curve's scalar
+// field.
+//
+// Proof.UnmarshalJSON, and so encoding/json on any struct that holds a Proof,
+// parses the hashes in the BN254 field and has no curve to ask. It rejects
+// the values of a larger field, such as BLS12-381 hashes above the BN254
+// order. Decode a proof of another curve with this method instead. For BN254
+// it accepts what Proof.UnmarshalJSON accepts.
+//
+// Absent or null siblings give a proof of depth 0, as in
+// Proof.UnmarshalJSON. A sibling that is not a field element is reported with
+// its index. When node_aux is present its key and value are both required.
+func (c *Curve) ProofFromJSON(data []byte) (*Proof, error) {
+	var obj struct {
+		Existence bool     `json:"existence"`
+		Siblings  []string `json:"siblings"`
+		NodeAux   *struct {
+			Key   *string `json:"key"`
+			Value *string `json:"value"`
+		} `json:"node_aux"`
+	}
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return nil, err
+	}
+
+	siblings := make([]*Hash, len(obj.Siblings))
+	for i, s := range obj.Siblings {
+		h, err := c.NewHashFromString(s)
+		if err != nil {
+			return nil, fmt.Errorf("siblings[%d]: %w", i, err)
+		}
+		siblings[i] = h
+	}
+
+	var nodeAux *NodeAux
+	if obj.NodeAux != nil {
+		if obj.NodeAux.Key == nil || obj.NodeAux.Value == nil {
+			return nil, fmt.Errorf("node_aux: key and value are required")
+		}
+		key, err := c.NewHashFromString(*obj.NodeAux.Key)
+		if err != nil {
+			return nil, fmt.Errorf("node_aux.key: %w", err)
+		}
+		value, err := c.NewHashFromString(*obj.NodeAux.Value)
+		if err != nil {
+			return nil, fmt.Errorf("node_aux.value: %w", err)
+		}
+		nodeAux = &NodeAux{Key: key, Value: value}
+	}
+
+	return NewProofFromData(obj.Existence, siblings, nodeAux)
+}
+
 // SiblingsFromProof returns all the siblings of the proof.
 func SiblingsFromProof(proof *Proof) []*Hash {
 	sibIdx := 0
